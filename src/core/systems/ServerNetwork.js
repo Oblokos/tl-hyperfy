@@ -13,6 +13,7 @@ const PING_RATE = 10 // seconds
 const defaultSpawn = '{ "position": [0, 0, 0], "quaternion": [0, 0, 0, 1] }'
 
 const HEALTH_MAX = 100
+const PLAYER_SELF_MODIFY_KEYS = new Set(['p', 'q', 'm', 'a', 'g', 'e', 't', 'ef', 'sessionAvatar', 'name', 'avatar'])
 
 /**
  * Server Network System
@@ -463,11 +464,36 @@ export class ServerNetwork extends System {
     if (entity.isApp) this.dirtyApps.add(entity.data.id)
   }
 
+  getPlayerSelfModification(data) {
+    const change = { id: data.id }
+    let hasChanges = false
+    for (const key of Object.keys(data)) {
+      if (key === 'id') continue
+      if (!PLAYER_SELF_MODIFY_KEYS.has(key)) continue
+      change[key] = data[key]
+      hasChanges = true
+    }
+    if (!hasChanges) return null
+    return change
+  }
+
   onEntityModified = async (socket, data) => {
     const entity = this.world.entities.get(data.id)
     if (!entity) return console.error('onEntityModified: no entity found', data)
-    entity.modify(data)
-    this.send('entityModified', data, socket.id)
+    let change = data
+    if (entity.isPlayer) {
+      if (entity.data.id !== socket.player.data.id) {
+        return console.error('player attempted to modify another player entity')
+      }
+      change = this.getPlayerSelfModification(data)
+      if (!change) {
+        return console.error('player attempted to modify disallowed player fields')
+      }
+    } else if (!socket.player.isBuilder()) {
+      return console.error('player attempted to modify entity without builder permission')
+    }
+    entity.modify(change)
+    this.send('entityModified', change, socket.id)
     if (entity.isApp) {
       // mark for saving
       this.dirtyApps.add(entity.data.id)
@@ -476,12 +502,12 @@ export class ServerNetwork extends System {
       // persist player name and avatar changes
       const changes = {}
       let changed
-      if (data.hasOwnProperty('name')) {
-        changes.name = data.name
+      if (Object.prototype.hasOwnProperty.call(change, 'name')) {
+        changes.name = change.name
         changed = true
       }
-      if (data.hasOwnProperty('avatar')) {
-        changes.avatar = data.avatar
+      if (Object.prototype.hasOwnProperty.call(change, 'avatar')) {
+        changes.avatar = change.avatar
         changed = true
       }
       if (changed) {
@@ -543,15 +569,15 @@ export class ServerNetwork extends System {
   }
 
   onPlayerTeleport = (socket, data) => {
-    this.sendTo(data.networkId, 'playerTeleport', data)
+    this.sendTo(socket.id, 'playerTeleport', { position: data.position, rotationY: data.rotationY })
   }
 
   onPlayerPush = (socket, data) => {
-    this.sendTo(data.networkId, 'playerPush', data)
+    this.sendTo(socket.id, 'playerPush', { force: data.force })
   }
 
   onPlayerSessionAvatar = (socket, data) => {
-    this.sendTo(data.networkId, 'playerSessionAvatar', data.avatar)
+    this.sendTo(socket.id, 'playerSessionAvatar', { avatar: data.avatar })
   }
 
   onAi = (socket, action) => {
