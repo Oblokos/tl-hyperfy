@@ -1,0 +1,51 @@
+rules:
+  - id: hyperfy-server-remote-fetch
+    message: Server-side fetch of a variable URL. Review SSRF trust boundary and URL allowlisting.
+    severity: WARNING
+    languages: [javascript]
+    patterns:
+      - pattern: |
+          const $RESP = await fetch($URL, ...)
+      - pattern-not: |
+          const $RESP = await fetch("...", ...)
+    paths:
+      include:
+        - src/core/**/*.js
+        - src/server/**/*.js
+
+  - id: hyperfy-html-template-replace
+    message: Raw value is injected into HTML template without escaping. Review for stored/reflected XSS.
+    severity: ERROR
+    languages: [javascript]
+    patterns:
+      - pattern: |
+          $HTML = $HTML.replaceAll($TOKEN, $VALUE)
+    paths:
+      include:
+        - src/server/**/*.js
+
+  - id: hyperfy-ses-compartment-eval
+    message: SES Compartment evaluates dynamic code. Review sandbox assumptions and package version.
+    severity: WARNING
+    languages: [javascript]
+    patterns:
+      - pattern-either:
+          - pattern: new Compartment(...)
+          - pattern: $COMPARTMENT.evaluate(...)
+    paths:
+      include:
+        - src/core/**/*.js
+        - src/server/**/*.js
+
+  - id: hyperfy-websocket-forward-no-auth
+    message: WebSocket handler forwards caller-controlled target identifiers. Review authorization.
+    severity: ERROR
+    languages: [javascript]
+    patterns:
+      - pattern-either:
+          - pattern: this.sendTo($ID, 'playerTeleport', $DATA)
+          - pattern: this.sendTo($ID, 'playerPush', $DATA)
+          - pattern: this.sendTo($ID, 'playerSessionAvatar', $DATA)
+    paths:
+      include:
+        - src/core/**/*.js
