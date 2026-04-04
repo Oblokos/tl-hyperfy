@@ -1,7 +1,9 @@
+/* global lockdown */
+
 lockdown({
-  // TODO: in production we may want to flip these
-  // but for now this lets us see errors during dev
-  errorTaming: 'unsafe',
+  // Keep stack traces reported during development, but avoid exposing untamed
+  // Error instances to compartments by default.
+  errorTaming: 'safe',
   errorTrapping: 'report',
   unhandledRejectionTrapping: 'report',
 
@@ -16,6 +18,6 @@ lockdown({
 
   // this is needed for monaco to work correctly.
   // specifically the theming seems to be broken.
-  // this shouldn't be an issue as we are not using harden()
+  // retained for compatibility until the editor path is validated with a stricter setting.
   __hardenTaming__: 'unsafe',
 })

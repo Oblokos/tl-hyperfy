@@ -46,13 +46,18 @@ export class ClientNetwork extends System {
   }
 
   async upload(file) {
+    const authToken = storage.get('authToken')
+    const headers = authToken ? { Authorization: `Bearer ${authToken}` } : undefined
     {
       // first check if we even need to upload it
       const hash = await hashFile(file)
       const ext = file.name.split('.').pop().toLowerCase()
       const filename = `${hash}.${ext}`
       const url = `${this.apiUrl}/upload-check?filename=${filename}`
-      const resp = await fetch(url)
+      const resp = await fetch(url, { headers })
+      if (!resp.ok) {
+        throw new Error(`upload-check failed: ${resp.status}`)
+      }
       const data = await resp.json()
       if (data.exists) return // console.log('already uploaded:', filename)
     }
@@ -62,8 +67,14 @@ export class ClientNetwork extends System {
     const url = `${this.apiUrl}/upload`
     await fetch(url, {
       method: 'POST',
+      headers,
       body: form,
     })
+      .then(resp => {
+        if (!resp.ok) {
+          throw new Error(`upload failed: ${resp.status}`)
+        }
+      })
   }
 
   enqueue(method, data) {

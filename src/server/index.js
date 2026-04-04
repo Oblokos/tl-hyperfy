@@ -12,6 +12,7 @@ import statics from '@fastify/static'
 import multipart from '@fastify/multipart'
 
 import { createServerWorld } from '../core/createServerWorld'
+import { readJWT } from '../core/utils-server'
 import { getDB } from './db'
 import { Storage } from './Storage'
 import { assets } from './assets'
@@ -23,6 +24,8 @@ const worldDir = path.join(rootDir, process.env.WORLD)
 const port = process.env.PORT
 const isProduction = process.env.NODE_ENV === 'production'
 const hasAdminCode = !!process.env.ADMIN_CODE
+const maxUploadSizeMB = Number(process.env.PUBLIC_MAX_UPLOAD_SIZE)
+const maxUploadSizeBytes = maxUploadSizeMB * 1024 * 1024
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -35,6 +38,10 @@ function escapeHtml(value) {
 
 function escapeHtmlAttribute(value) {
   return escapeHtml(value).replaceAll('\r', '&#13;').replaceAll('\n', '&#10;')
+}
+
+function isValidStoredAssetFilename(filename) {
+  return typeof filename === 'string' && /^[a-f0-9]{64}\.[a-z0-9]+$/i.test(filename)
 }
 
 // check envs
@@ -58,6 +65,9 @@ if (!process.env.SAVE_INTERVAL) {
 }
 if (!process.env.PUBLIC_MAX_UPLOAD_SIZE) {
   throw new Error('[envs] PUBLIC_MAX_UPLOAD_SIZE not set')
+}
+if (!Number.isFinite(maxUploadSizeMB) || maxUploadSizeMB <= 0) {
+  throw new Error('[envs] PUBLIC_MAX_UPLOAD_SIZE must be a positive number')
 }
 if (!process.env.PUBLIC_WS_URL) {
   throw new Error('[envs] PUBLIC_WS_URL not set')
@@ -147,8 +157,12 @@ if (world.assetsDir) {
   })
 }
 fastify.register(multipart, {
+  throwFileSizeLimit: true,
   limits: {
-    fileSize: 200 * 1024 * 1024, // 200MB
+    files: 1,
+    fields: 5,
+    parts: 6,
+    fileSize: maxUploadSizeBytes,
   },
 })
 fastify.register(ws)
@@ -169,23 +183,44 @@ fastify.get('/env.js', async (req, reply) => {
   reply.type('application/javascript').send(envsCode)
 })
 
-fastify.post('/api/upload', async (req, reply) => {
-  const mp = await req.file()
-  // collect into buffer
-  const chunks = []
-  for await (const chunk of mp.file) {
-    chunks.push(chunk)
+async function requireUploadAuth(req, reply) {
+  const authHeader = req.headers.authorization || ''
+  const authToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null
+  if (!authToken) {
+    reply.code(401).send({ error: 'Authentication is required for uploads' })
+    return null
   }
-  const buffer = Buffer.concat(chunks)
-  // convert to file
-  const file = new File([buffer], mp.filename, {
-    type: mp.mimetype || 'application/octet-stream',
-  })
-  // upload
-  await assets.upload(file)
+  const session = await readJWT(authToken)
+  if (!session?.userId) {
+    reply.code(401).send({ error: 'Invalid upload authentication token' })
+    return null
+  }
+  return session
+}
+
+fastify.post('/api/upload', async (req, reply) => {
+  if (!(await requireUploadAuth(req, reply))) return
+  const files = await req.saveRequestFiles()
+  if (files.length !== 1) {
+    return reply.code(400).send({ error: 'Exactly one file upload is required' })
+  }
+  const file = files[0]
+  if (!file.filename || file.filename !== path.basename(file.filename)) {
+    return reply.code(400).send({ error: 'Invalid upload filename' })
+  }
+  const ext = path.extname(file.filename).slice(1).toLowerCase()
+  if (!ext) {
+    return reply.code(400).send({ error: 'Upload filename must include an extension' })
+  }
+  await assets.uploadPath(file.filepath, file.filename)
+  return reply.code(204).send()
 })
 
 fastify.get('/api/upload-check', async (req, reply) => {
+  if (!(await requireUploadAuth(req, reply))) return
+  if (!isValidStoredAssetFilename(req.query.filename)) {
+    return reply.code(400).send({ error: 'Invalid asset filename' })
+  }
   const exists = await assets.exists(req.query.filename)
   return { exists }
 })
@@ -227,6 +262,12 @@ fastify.get('/status', async (request, reply) => {
 
 fastify.setErrorHandler((err, req, reply) => {
   console.error(err)
+  if (err?.code === 'FST_REQ_FILE_TOO_LARGE') {
+    return reply.code(413).send({ error: `Upload exceeds the configured limit of ${maxUploadSizeMB}MB` })
+  }
+  if (err?.statusCode === 413) {
+    return reply.code(413).send({ error: 'Upload rejected by multipart limits' })
+  }
   reply.status(500).send()
 })
 

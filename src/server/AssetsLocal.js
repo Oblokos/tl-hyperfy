@@ -1,6 +1,6 @@
 import fs from 'fs-extra'
 import path from 'path'
-import { hashFile } from '../core/utils-server'
+import { hashFile, hashFilePath } from '../core/utils-server'
 
 export class AssetsLocal {
   constructor() {
@@ -27,6 +27,16 @@ export class AssetsLocal {
     const exists = await fs.exists(assetPath)
     if (exists) return
     await fs.writeFile(assetPath, buffer)
+  }
+
+  async uploadPath(filePath, originalFilename) {
+    const hash = await hashFilePath(filePath)
+    const ext = originalFilename.split('.').pop().toLowerCase()
+    const filename = `${hash}.${ext}`
+    const assetPath = path.join(this.dir, filename)
+    const exists = await fs.exists(assetPath)
+    if (exists) return
+    await fs.copy(filePath, assetPath)
   }
 
   async exists(filename) {

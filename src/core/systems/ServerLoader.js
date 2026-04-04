@@ -1,15 +1,14 @@
 import fs from 'fs-extra'
-import path from 'path'
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 // import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GLTFLoader } from '../libs/gltfloader/GLTFLoader.js'
 // import { VRMLoaderPlugin } from '@pixiv/three-vrm'
 
 import { System } from './System'
-import { createVRMFactory } from '../extras/createVRMFactory'
 import { glbToNodes } from '../extras/glbToNodes'
 import { createNode } from '../extras/createNode'
 import { createEmoteFactory } from '../extras/createEmoteFactory'
+import { stripLocalPathQuery, validateRemoteAssetURL } from '../utils-server'
 
 /**
  * Server Loader System
@@ -65,10 +64,13 @@ export class ServerLoader extends System {
     const isRemote = url.startsWith('http://') || url.startsWith('https://')
     if (isRemote) {
       const response = await fetch(url)
+      if (!response.ok) {
+        throw new Error(`[loader] failed to fetch asset (${response.status} ${response.statusText})`)
+      }
       const arrayBuffer = await response.arrayBuffer()
       return arrayBuffer
     } else {
-      const buffer = await fs.readFile(url)
+      const buffer = await fs.readFile(stripLocalPathQuery(url))
       const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
       return arrayBuffer
     }
@@ -78,12 +80,43 @@ export class ServerLoader extends System {
     const isRemote = url.startsWith('http://') || url.startsWith('https://')
     if (isRemote) {
       const response = await fetch(url)
+      if (!response.ok) {
+        throw new Error(`[loader] failed to fetch script (${response.status} ${response.statusText})`)
+      }
       const text = await response.text()
       return text
     } else {
-      const text = await fs.readFile(url, { encoding: 'utf8' })
+      const text = await fs.readFile(stripLocalPathQuery(url), { encoding: 'utf8' })
       return text
     }
+  }
+
+  resolveServerURL(type, rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') {
+      throw new Error(`[loader] ${type} URL is required`)
+    }
+    const url = rawUrl.trim()
+    if (url.startsWith('asset://')) {
+      return this.world.resolveURL(url, true)
+    }
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      return validateRemoteAssetURL(url, type)
+    }
+    if (url.startsWith('blob:')) {
+      throw new Error(`[loader] ${type} URLs using blob: are not supported on the server`)
+    }
+    if (url.startsWith('//')) {
+      throw new Error(`[loader] ambiguous ${type} URL "${url}". Protocol-relative URLs are not allowed on the server.`)
+    }
+    if (url.startsWith('/')) {
+      throw new Error(`[loader] absolute local ${type} paths are not allowed on the server`)
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url)) {
+      throw new Error(`[loader] unsupported ${type} URL scheme`)
+    }
+    throw new Error(
+      `[loader] ambiguous ${type} URL "${url}". Use asset://... or explicit http(s):// and enable ALLOW_REMOTE_ASSET_URLS=true if needed.`
+    )
   }
 
   load(type, url) {
@@ -91,7 +124,7 @@ export class ServerLoader extends System {
     if (this.promises.has(key)) {
       return this.promises.get(key)
     }
-    url = this.world.resolveURL(url, true)
+    url = this.resolveServerURL(type, url)
 
     let promise
     if (type === 'hdr') {
@@ -106,45 +139,49 @@ export class ServerLoader extends System {
       // ...
     }
     if (type === 'model') {
-      promise = new Promise(async (resolve, reject) => {
-        try {
-          const arrayBuffer = await this.fetchArrayBuffer(url)
-          this.gltfLoader.parse(arrayBuffer, '', glb => {
-            const node = glbToNodes(glb, this.world)
-            const model = {
-              toNodes() {
-                return node.clone(true)
-              },
-            }
-            this.results.set(key, model)
-            resolve(model)
-          })
-        } catch (err) {
-          reject(err)
-        }
+      promise = new Promise((resolve, reject) => {
+        ;(async () => {
+          try {
+            const arrayBuffer = await this.fetchArrayBuffer(url)
+            this.gltfLoader.parse(arrayBuffer, '', glb => {
+              const node = glbToNodes(glb, this.world)
+              const model = {
+                toNodes() {
+                  return node.clone(true)
+                },
+              }
+              this.results.set(key, model)
+              resolve(model)
+            })
+          } catch (err) {
+            reject(err)
+          }
+        })()
       })
     }
     if (type === 'emote') {
-      promise = new Promise(async (resolve, reject) => {
-        try {
-          const arrayBuffer = await this.fetchArrayBuffer(url)
-          this.gltfLoader.parse(arrayBuffer, '', glb => {
-            const factory = createEmoteFactory(glb, url)
-            const emote = {
-              toClip(options) {
-                return factory.toClip(options)
-              },
-            }
-            this.results.set(key, emote)
-            resolve(emote)
-          })
-        } catch (err) {
-          reject(err)
-        }
+      promise = new Promise((resolve, reject) => {
+        ;(async () => {
+          try {
+            const arrayBuffer = await this.fetchArrayBuffer(url)
+            this.gltfLoader.parse(arrayBuffer, '', glb => {
+              const factory = createEmoteFactory(glb, url)
+              const emote = {
+                toClip(options) {
+                  return factory.toClip(options)
+                },
+              }
+              this.results.set(key, emote)
+              resolve(emote)
+            })
+          } catch (err) {
+            reject(err)
+          }
+        })()
       })
     }
     if (type === 'avatar') {
-      promise = new Promise(async (resolve, reject) => {
+      promise = new Promise((resolve, reject) => {
         try {
           // NOTE: we can't load vrms on the server yet but we don't need 'em anyway
           let node
@@ -166,19 +203,21 @@ export class ServerLoader extends System {
       })
     }
     if (type === 'script') {
-      promise = new Promise(async (resolve, reject) => {
-        try {
-          const code = await this.fetchText(url)
-          const script = this.world.scripts.evaluate(code)
-          this.results.set(key, script)
-          resolve(script)
-        } catch (err) {
-          reject(err)
-        }
+      promise = new Promise((resolve, reject) => {
+        ;(async () => {
+          try {
+            const code = await this.fetchText(url)
+            const script = this.world.scripts.evaluate(code)
+            this.results.set(key, script)
+            resolve(script)
+          } catch (err) {
+            reject(err)
+          }
+        })()
       })
     }
     if (type === 'audio') {
-      promise = new Promise(async (resolve, reject) => {
+      promise = new Promise((resolve, reject) => {
         reject(null)
       })
     }

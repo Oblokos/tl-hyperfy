@@ -5,9 +5,10 @@ import {
   DeleteObjectsCommand,
   S3Client,
 } from '@aws-sdk/client-s3'
+import fsNative from 'fs'
 import fs from 'fs-extra'
 import path from 'path'
-import { hashFile } from '../core/utils-server'
+import { hashFile, hashFilePath } from '../core/utils-server'
 
 const contentTypes = {
   // Images
@@ -186,6 +187,25 @@ export class AssetsS3 {
     if (exists) return
 
     await this.uploadBuffer(buffer, filename)
+  }
+
+  async uploadPath(filePath, originalFilename) {
+    const hash = await hashFilePath(filePath)
+    const ext = originalFilename.split('.').pop().toLowerCase()
+    const filename = `${hash}.${ext}`
+
+    const exists = await this.exists(filename)
+    if (exists) return
+
+    const key = this.getKey(filename)
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucketName,
+        Key: key,
+        Body: fsNative.createReadStream(filePath),
+        ContentType: this.getContentType(filename),
+      })
+    )
   }
 
   async uploadBuffer(buffer, filename) {
