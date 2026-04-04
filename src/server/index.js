@@ -246,11 +246,32 @@ fastify.get('/health', async (request, reply) => {
 
 fastify.get('/status', async (request, reply) => {
   try {
-    return reply.code(200).send({
+    const payload = {
       status: 'ok',
       uptime: Math.round(world.time),
       timestamp: new Date().toISOString(),
-    })
+    }
+
+    if (!isProduction) {
+      const connectedUsers = Array.from(world.network.sockets.values()).map(socket => ({
+        id: socket.id,
+        name: socket.player?.data?.name ?? null,
+        position: socket.player?.data?.position ?? null,
+      }))
+
+      payload.connectedUsers = connectedUsers
+      payload.connectedUserCount = connectedUsers.length
+      payload.commitHash = process.env.COMMIT_HASH || 'local'
+      payload.runtime = {
+        nodeEnv: process.env.NODE_ENV || 'development',
+        hasAdminCode,
+        allowRemoteAssetUrls: process.env.ALLOW_REMOTE_ASSET_URLS === 'true',
+        assetsMode: process.env.ASSETS,
+        maxUploadSizeMB,
+      }
+    }
+
+    return reply.code(200).send(payload)
   } catch (error) {
     console.error('Status failed:', error)
     return reply.code(503).send({
