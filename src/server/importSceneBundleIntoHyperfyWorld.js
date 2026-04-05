@@ -18,6 +18,10 @@ const defaultOptions = {
   attachMetadata: true,
   namePrefix: 'imported__',
   scaleMultiplier: 1,
+  imageShadows: false,
+  skipManualObjects: false,
+  maxImageNodes: null,
+  maxImageAssetBytes: null,
   skipUnsupported: true,
   reimportExisting: false,
 }
@@ -79,6 +83,9 @@ export async function importSceneBundleIntoHyperfyWorld({ sceneBundlePath, world
   const templateCache = new Map()
   const proposedBlueprints = new Map()
   const proposedEntities = []
+  const importState = {
+    plannedImageNodes: 0,
+  }
   const unresolvedEntries = []
   const copiedAssets = []
   const reusedAssets = []
@@ -122,10 +129,10 @@ export async function importSceneBundleIntoHyperfyWorld({ sceneBundlePath, world
   for (const node of bundle.nodes || []) {
     const classification = classifyNode({
       node,
-      bundle,
       assetRecord: assetRecords.get(node.asset_id),
       registryNodeIds,
       existingEntityIds,
+      importState,
       options: opts,
     })
 
@@ -163,6 +170,7 @@ export async function importSceneBundleIntoHyperfyWorld({ sceneBundlePath, world
       usedBlueprintIds,
       sceneId,
       bundle,
+      importState,
     })
 
     if (!plan.ok) {
@@ -194,6 +202,20 @@ export async function importSceneBundleIntoHyperfyWorld({ sceneBundlePath, world
   }
 
   for (const manualObject of bundle.overrides?.manualObjects || []) {
+    if (opts.skipManualObjects) {
+      const manualNode = createManualObjectNode(manualObject, bundle)
+      unresolvedEntries.push(
+        createUnresolvedEntry({
+          node: manualNode,
+          asset: null,
+          reason: 'manual_objects_skipped',
+          detail: { skipManualObjects: true },
+        })
+      )
+      skippedEntries.push({ nodeId: manualNode.id, reason: 'manual_objects_skipped' })
+      continue
+    }
+
     const manualNode = createManualObjectNode(manualObject, bundle)
     const manualAsset = createManualObjectAssetRecord(manualObject, bundleDir)
     manualAsset.resolved = await resolveAsset({
@@ -215,10 +237,10 @@ export async function importSceneBundleIntoHyperfyWorld({ sceneBundlePath, world
 
     const classification = classifyNode({
       node: manualNode,
-      bundle,
       assetRecord: manualAsset,
       registryNodeIds,
       existingEntityIds,
+      importState,
       options: opts,
     })
 
@@ -245,6 +267,7 @@ export async function importSceneBundleIntoHyperfyWorld({ sceneBundlePath, world
       usedBlueprintIds,
       sceneId,
       bundle,
+      importState,
     })
 
     if (!plan.ok) {
@@ -365,6 +388,26 @@ function normalizeOptions(options) {
   if (!Number.isFinite(normalized.scaleMultiplier) || normalized.scaleMultiplier <= 0) {
     normalized.scaleMultiplier = 1
   }
+  if (normalized.maxImageNodes !== null && normalized.maxImageNodes !== undefined) {
+    normalized.maxImageNodes = Number(normalized.maxImageNodes)
+    if (!Number.isFinite(normalized.maxImageNodes) || normalized.maxImageNodes <= 0) {
+      normalized.maxImageNodes = null
+    } else {
+      normalized.maxImageNodes = Math.floor(normalized.maxImageNodes)
+    }
+  } else {
+    normalized.maxImageNodes = null
+  }
+  if (normalized.maxImageAssetBytes !== null && normalized.maxImageAssetBytes !== undefined) {
+    normalized.maxImageAssetBytes = Number(normalized.maxImageAssetBytes)
+    if (!Number.isFinite(normalized.maxImageAssetBytes) || normalized.maxImageAssetBytes <= 0) {
+      normalized.maxImageAssetBytes = null
+    }
+  } else {
+    normalized.maxImageAssetBytes = null
+  }
+  normalized.imageShadows = Boolean(normalized.imageShadows)
+  normalized.skipManualObjects = Boolean(normalized.skipManualObjects)
   if (normalized.dryRun) {
     normalized.copyAssets = false
   }
@@ -441,6 +484,9 @@ async function resolveAsset({ asset, bundleDir, existingAssetFilenames, writeReq
     }
   }
 
+  const stats = await fs.stat(localFile)
+  const fileBytes = stats.size
+
   const hash = await hashFilePath(localFile)
   const filename = `${hash}.${ext}`
   const targetAssetUrl = `asset://${filename}`
@@ -452,6 +498,7 @@ async function resolveAsset({ asset, bundleDir, existingAssetFilenames, writeReq
       asset_type: asset.asset_type,
       status: 'already-accessible',
       localFile,
+      fileBytes,
       filename,
       targetAssetUrl,
     }
@@ -464,6 +511,7 @@ async function resolveAsset({ asset, bundleDir, existingAssetFilenames, writeReq
       status: 'requires-copy',
       reason: 'asset_copy_required',
       localFile,
+      fileBytes,
       filename,
       targetAssetUrl,
     }
@@ -477,6 +525,7 @@ async function resolveAsset({ asset, bundleDir, existingAssetFilenames, writeReq
     asset_type: asset.asset_type,
     status: 'copied',
     localFile,
+    fileBytes,
     filename,
     targetAssetUrl,
   }
@@ -502,7 +551,7 @@ function trackResolvedAssetOutcome({ resolved, asset, missingAssets, copiedAsset
   }
 }
 
-function classifyNode({ node, assetRecord, registryNodeIds, existingEntityIds, options }) {
+function classifyNode({ node, assetRecord, registryNodeIds, existingEntityIds, importState, options }) {
   if (!assetRecord) {
     return {
       supported: false,
@@ -556,6 +605,34 @@ function classifyNode({ node, assetRecord, registryNodeIds, existingEntityIds, o
     }
   }
 
+  if (assetRecord.asset_type === 'image') {
+    if (
+      options.maxImageAssetBytes !== null &&
+      assetRecord.resolved?.fileBytes &&
+      assetRecord.resolved.fileBytes > options.maxImageAssetBytes
+    ) {
+      return {
+        supported: false,
+        assetRecord,
+        reason: 'image_asset_too_large',
+        detail: {
+          fileBytes: assetRecord.resolved.fileBytes,
+          maxImageAssetBytes: options.maxImageAssetBytes,
+        },
+      }
+    }
+    if (options.maxImageNodes !== null && importState.plannedImageNodes >= options.maxImageNodes) {
+      return {
+        supported: false,
+        assetRecord,
+        reason: 'image_node_limit_exceeded',
+        detail: {
+          maxImageNodes: options.maxImageNodes,
+        },
+      }
+    }
+  }
+
   if (!node.transform?.position || !node.transform?.scale) {
     return {
       supported: false,
@@ -580,6 +657,7 @@ async function buildImportPlan({
   usedBlueprintIds,
   sceneId,
   bundle,
+  importState,
 }) {
   const transform = normalizeNodeTransform(node, opts.scaleMultiplier)
   if (!transform) {
@@ -617,6 +695,9 @@ async function buildImportPlan({
     state: {},
   }
   proposedEntities.push(entity)
+  if (assetRecord.asset_type === 'image') {
+    importState.plannedImageNodes++
+  }
 
   return {
     ok: true,
@@ -763,6 +844,9 @@ async function createTemplatedBlueprint({
       url: assetRecord.resolved.targetAssetUrl,
     },
     __importAsset: buildImportAssetMetadata({ assetRecord, sceneId, bundle }),
+  }
+  if (assetRecord.asset_type === 'image') {
+    props.shadows = opts.imageShadows
   }
 
   return {

@@ -70,6 +70,19 @@ node scripts/import-scene-bundle.mjs --bundle scene.bundle.v1.json --world world
   - Global multiplier applied to imported positions and scales.
   - Default: `1`
   - Useful when the imported scene is too large or too small relative to the Hyperfy world.
+- `--image-shadows <true|false>`
+  - Controls whether imported image apps cast and receive shadows.
+  - Default: `false`
+  - Recommended to keep `false` for large image-heavy imports.
+- `--skip-manual-objects <true|false>`
+  - Skips `overrides.manualObjects` and reports them as unresolved instead.
+  - Default: `false`
+- `--max-image-nodes <number>`
+  - Caps how many image nodes are imported in a single run.
+  - Additional image nodes are reported as unresolved with `image_node_limit_exceeded`.
+- `--max-image-asset-bytes <number>`
+  - Skips image assets larger than the given file size in bytes.
+  - Large images are reported as unresolved with `image_asset_too_large`.
 - `--copy-assets <true|false>`
   - Overrides the mode default for asset copying.
 - `--attach-metadata <true|false>`
@@ -103,6 +116,12 @@ Reimport at double scale:
 
 ```powershell
 npm run scene:import -- --bundle scene.bundle.v1.json --world world --mode import-with-assets --scale-multiplier 2
+```
+
+Safer image-heavy import:
+
+```powershell
+npm run scene:import -- --bundle scene.bundle.onlyimages.json --world world --mode import-with-assets --skip-manual-objects true --image-shadows false --max-image-nodes 100 --max-image-asset-bytes 2097152
 ```
 
 ## Cleanup Command
@@ -180,6 +199,7 @@ npm run scene:cleanup -- --all true --world world --dry-run false
 4. Reimport with a new `--scale-multiplier`.
 5. Restart the Hyperfy server again if needed.
 6. Inspect `world/imports/<importId>/` for the new manifest and reports.
+7. For image-heavy scenes, start with `--skip-manual-objects true`, `--image-shadows false`, and a conservative `--max-image-nodes`.
 
 Example:
 

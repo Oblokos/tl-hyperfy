@@ -2,6 +2,7 @@ import fs from 'fs-extra'
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 // import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GLTFLoader } from '../libs/gltfloader/GLTFLoader.js'
+import { NodeDRACOLoader } from '../libs/gltfloader/NodeDRACOLoader.js'
 // import { VRMLoaderPlugin } from '@pixiv/three-vrm'
 
 import { System } from './System'
@@ -9,6 +10,9 @@ import { glbToNodes } from '../extras/glbToNodes'
 import { createNode } from '../extras/createNode'
 import { createEmoteFactory } from '../extras/createEmoteFactory'
 import { stripLocalPathQuery, validateRemoteAssetURL } from '../utils-server'
+
+const sharedDracoLoader = new NodeDRACOLoader()
+sharedDracoLoader.preload()
 
 /**
  * Server Loader System
@@ -24,6 +28,7 @@ export class ServerLoader extends System {
     this.results = new Map()
     this.rgbeLoader = new RGBELoader()
     this.gltfLoader = new GLTFLoader()
+    this.gltfLoader.setDRACOLoader(sharedDracoLoader)
     this.preloadItems = []
     // this.gltfLoader.register(parser => new VRMLoaderPlugin(parser))
 
@@ -143,16 +148,21 @@ export class ServerLoader extends System {
         ;(async () => {
           try {
             const arrayBuffer = await this.fetchArrayBuffer(url)
-            this.gltfLoader.parse(arrayBuffer, '', glb => {
-              const node = glbToNodes(glb, this.world)
-              const model = {
-                toNodes() {
-                  return node.clone(true)
-                },
-              }
-              this.results.set(key, model)
-              resolve(model)
-            })
+            this.gltfLoader.parse(
+              arrayBuffer,
+              '',
+              glb => {
+                const node = glbToNodes(glb, this.world)
+                const model = {
+                  toNodes() {
+                    return node.clone(true)
+                  },
+                }
+                this.results.set(key, model)
+                resolve(model)
+              },
+              reject
+            )
           } catch (err) {
             reject(err)
           }
@@ -164,16 +174,21 @@ export class ServerLoader extends System {
         ;(async () => {
           try {
             const arrayBuffer = await this.fetchArrayBuffer(url)
-            this.gltfLoader.parse(arrayBuffer, '', glb => {
-              const factory = createEmoteFactory(glb, url)
-              const emote = {
-                toClip(options) {
-                  return factory.toClip(options)
-                },
-              }
-              this.results.set(key, emote)
-              resolve(emote)
-            })
+            this.gltfLoader.parse(
+              arrayBuffer,
+              '',
+              glb => {
+                const factory = createEmoteFactory(glb, url)
+                const emote = {
+                  toClip(options) {
+                    return factory.toClip(options)
+                  },
+                }
+                this.results.set(key, emote)
+                resolve(emote)
+              },
+              reject
+            )
           } catch (err) {
             reject(err)
           }
