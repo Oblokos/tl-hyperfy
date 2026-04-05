@@ -1,0 +1,36 @@
+services:
+  app:
+    build:
+      target: builder
+    environment:
+      NODE_ENV: development
+    command: ["npm", "run", "dev"]
+    volumes:
+      - ./src:/app/src
+      - ./scripts:/app/scripts
+      - ./world:/app/world
+      - app_node_modules:/app/node_modules
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+          ignore:
+            - node_modules/
+            - build/
+        - action: sync
+          path: ./scripts
+          target: /app/scripts
+        - action: sync
+          path: ./world
+          target: /app/world
+        - action: sync+restart
+          path: ./.env
+          target: /app/.env
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./package-lock.json
+
+volumes:
+  app_node_modules:

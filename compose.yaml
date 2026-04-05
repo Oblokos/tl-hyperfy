@@ -1,0 +1,22 @@
+name: hyperfy
+
+services:
+  app:
+    container_name: hyperfy-app
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+      args:
+        COMMIT_HASH: ${COMMIT_HASH:-local}
+    image: hyperfy:local
+    working_dir: /app
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+    ports:
+      - "${PORT:-3000}:3000"
+    restart: unless-stopped
+    command: ["npm", "run", "start"]
