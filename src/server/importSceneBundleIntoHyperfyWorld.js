@@ -707,7 +707,7 @@ async function buildImportPlan({
 }
 
 function normalizeNodeTransform(node, scaleMultiplier = 1) {
-  const position = scaleVector(toVector(node.transform?.position, 3), scaleMultiplier)
+  const position = scaleVector(toVector(node.transform?.position, 3), 1)
   const scale = scaleVector(toVector(node.transform?.scale, 3), scaleMultiplier)
   if (!position || !scale) return null
 
