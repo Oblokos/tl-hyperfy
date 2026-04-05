@@ -1,6 +1,7 @@
 import * as THREE from '../extras/three'
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { VRMLoaderPlugin } from '@pixiv/three-vrm'
 
 import { System } from './System'
@@ -14,6 +15,11 @@ import { emoteUrls } from '../extras/playerEmotes'
 import Hls from 'hls.js/dist/hls.js'
 
 // THREE.Cache.enabled = true
+
+const DRACO_DECODER_PATH = 'https://unpkg.com/three@0.173.0/examples/jsm/libs/draco/gltf/'
+const sharedDracoLoader = new DRACOLoader()
+sharedDracoLoader.setDecoderPath(DRACO_DECODER_PATH)
+sharedDracoLoader.preload()
 
 /**
  * Client Loader System
@@ -31,6 +37,7 @@ export class ClientLoader extends System {
     this.rgbeLoader = new RGBELoader()
     this.texLoader = new TextureLoader()
     this.gltfLoader = new GLTFLoader()
+    this.gltfLoader.setDRACOLoader(sharedDracoLoader)
     this.gltfLoader.register(parser => new VRMLoaderPlugin(parser))
     this.preloadItems = []
   }
