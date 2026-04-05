@@ -27,6 +27,8 @@
     "docker:down": "docker compose -f compose.yaml -f compose.dev.yaml down",
     "docker:rebuild": "docker compose -f compose.yaml -f compose.dev.yaml up -d --build --force-recreate app",
     "world:backup": "node scripts/backup-world.mjs",
+    "scene:import": "node scripts/import-scene-bundle.mjs",
+    "scene:cleanup": "node scripts/cleanup-scene-import.mjs",
     "viewer:dev": "node scripts/build-viewer.mjs --dev",
     "viewer:build": "node scripts/build-viewer.mjs",
     "client:dev": "node scripts/build-client.mjs --dev",
